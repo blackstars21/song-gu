@@ -1,0 +1,470 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dining room 3D – table, piano &amp; seating options</title>
+<meta name="claude:search" content="An interactive 3D room planner comparing seating layouts for a 1.8 m by 0.9 m dining table in a small apartment dining area with an upright piano, a corridor to the kitchen and a doorway. Switch the table position, compare two chairs against a bench on one side, show seated people and green/red clearance zones, and read live distance checks. Orbit, zoom and preset camera views.">
+<style>
+  html,body{margin:0;height:100%;background:#1c2027;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#e8eaed;overflow:hidden}
+  #c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+  .panel{position:fixed;top:12px;left:12px;background:rgba(20,23,29,.82);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:12px 14px;max-width:260px;font-size:13px;line-height:1.4}
+  .panel h1{font-size:15px;margin:0 0 2px;font-weight:600}
+  .panel p{margin:0 0 10px;color:#9aa3b0;font-size:12px}
+  .row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+  button{background:#2b313b;color:#e8eaed;border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer}
+  button:hover{background:#38404c}
+  button.on{background:#3b82f6;border-color:#3b82f6;color:#fff}
+  label{display:flex;align-items:center;gap:8px;margin:5px 0;cursor:pointer}
+  input[type=checkbox]{accent-color:#3b82f6;width:15px;height:15px}
+  .note{position:fixed;bottom:10px;left:12px;right:12px;font-size:11px;color:#8a93a0;pointer-events:none}
+  @media(max-width:520px){.panel{max-width:200px;padding:10px}.note{display:none}}
+
+  .side{position:fixed;top:12px;right:12px;width:262px;max-height:calc(100% - 24px);overflow:auto;background:rgba(20,23,29,.86);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:12px 14px;font-size:13px;line-height:1.4}
+  .side h2{font-size:13px;margin:10px 0 4px;color:#9aa3b0;font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+  .side h2:first-child{margin-top:0}
+  .seg{display:flex;gap:4px;margin-bottom:4px}.seg label{flex:1;margin:0;position:relative}
+  .seg input{position:absolute;opacity:0}.seg span{display:block;text-align:center;padding:6px 4px;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:#2b313b;font-size:12px}
+  .seg input:checked+span{background:#3b82f6;border-color:#3b82f6;color:#fff}
+  .seg input:focus-visible+span{outline:2px solid #fff}
+  .ro div{margin:5px 0;padding-left:8px;border-left:3px solid #444}
+  .ro .ok{border-color:#3fcf7a}.ro .warn{border-color:#f0b429}.ro .bad{border-color:#e5534b}
+  .ro small{display:block;color:#9aa3b0}
+  input[type=range]{width:100%}
+  @media(max-width:700px){.side{top:auto;bottom:8px;right:8px;left:8px;width:auto;max-height:46%}.panel{max-width:170px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div class="panel">
+  <h1>Dining room · table &amp; piano</h1>
+  <p>Drag to orbit · scroll to zoom · right-drag to pan</p>
+  <div class="row" id="views">
+    <button data-v="overview" class="on">Overview</button>
+    <button data-v="plan">Plan</button>
+    <button data-v="west">Perspective</button>
+    <button data-v="doorway">Doorway</button>
+    <button data-v="corridor">Corridor</button>
+    <button data-v="piano">Piano</button>
+  </div>
+  <label><input type="checkbox" id="tDim" checked> Dimensions</label>
+  <label><input type="checkbox" id="tWrap"> Plastic wrap (as photographed)</label>
+    <label><input type="checkbox" id="tRoom" checked> Room (walls, door, lamp, corridor, kitchen)</label>
+</div>
+<div class="side">
+  <h2>Table</h2>
+  <div class="seg"><label><input type="radio" name="tbl" value="proposed" checked><span>Pulled out (plan)</span></label><label><input type="radio" name="tbl" value="current"><span>Against north wall</span></label></div>
+  <label style="display:block;margin:6px 0 0">Nudge table south: <b id="nv">0.00 m</b><input type="range" id="nudge" min="0" max="0.5" step="0.05" value="0"></label>
+  <h2>North side seating</h2>
+  <div class="seg"><label><input type="radio" name="nth" value="chairs" checked><span>2 chairs</span></label><label><input type="radio" name="nth" value="bench"><span>Bench</span></label><label><input type="radio" name="nth" value="none"><span>None</span></label></div>
+  <label><input type="checkbox" id="tPeople"> Seated people (in use)</label>
+  <label><input type="checkbox" id="tZones" checked> Clearance zones</label>
+  <h2>Check</h2>
+  <div class="ro" id="ro"></div>
+</div>
+<div class="note">Table 1.8 × 0.9 m × 0.75 m high as given. Dining zone ≈3.3 × 2.3 m, corridor 1.3 m, kitchen 2.7 × 2.1 m: scaled from the floor plan using the 0.9 m door as reference.</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ---------- renderer / scene ---------- */
+const canvas = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({canvas, antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.0;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1c2027);
+const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 50);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.minDistance = 0.4;
+controls.maxDistance = 14;
+
+/* ---------- helpers ---------- */
+const mat = (color, rough = .8, metal = 0, extra = {}) => new THREE.MeshStandardMaterial({color, roughness:rough, metalness:metal, ...extra});
+function box(w,h,d,m,x,y,z,parent,shadow=true){
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), m);
+  mesh.position.set(x,y,z);
+  mesh.castShadow = shadow; mesh.receiveShadow = true;
+  parent.add(mesh); return mesh;
+}
+function cyl(r,h,m,x,y,z,parent,seg=24){
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r,r,h,seg), m);
+  mesh.position.set(x,y,z); mesh.castShadow = true; mesh.receiveShadow = true;
+  parent.add(mesh); return mesh;
+}
+function rnd(seed){ let s = seed; return () => (s = (s*16807) % 2147483647) / 2147483647; }
+
+function veinTexture(base, vein, size, seed, nVeins, alpha=.35){
+  const c = document.createElement('canvas'); c.width = c.height = size;
+  const g = c.getContext('2d'); const r = rnd(seed);
+  g.fillStyle = base; g.fillRect(0,0,size,size);
+  for(let i=0;i<400;i++){ // mottling
+    g.fillStyle = `rgba(${r()<.5?255:90},${r()<.5?255:90},${r()<.5?255:90},${r()*0.05})`;
+    g.beginPath(); g.arc(r()*size,r()*size,r()*size*.12,0,7); g.fill();
+  }
+  g.strokeStyle = vein; g.lineCap = 'round';
+  for(let i=0;i<nVeins;i++){
+    let x = r()*size, y = r()*size, a = r()*Math.PI*2;
+    g.lineWidth = .5 + r()*2.2; g.globalAlpha = alpha*(.4+r()*.6);
+    g.beginPath(); g.moveTo(x,y);
+    for(let k=0;k<40;k++){ a += (r()-.5)*.7; x += Math.cos(a)*size*.02; y += Math.sin(a)*size*.02; g.lineTo(x,y); }
+    g.stroke();
+  }
+  g.globalAlpha = 1;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; return t;
+}
+function labelTexture(lines, bg, fg, w=512, h=256, font=64){
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const g = c.getContext('2d'); g.fillStyle = bg; g.fillRect(0,0,w,h);
+  g.fillStyle = fg; g.textAlign = 'center'; g.textBaseline = 'middle';
+  lines.forEach((l,i)=>{ g.font = `bold ${l.size||font}px Arial Black, Arial, sans-serif`; g.fillText(l.t, w/2, l.y); });
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+}
+function textSprite(text, scale=0.075, color='#ffffff', bg='rgba(20,23,29,.85)'){
+  const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = bg; g.beginPath(); g.roundRect(4,16,504,96,22); g.fill();
+  g.fillStyle = color; g.font = '600 52px system-ui, sans-serif'; g.textAlign='center'; g.textBaseline='middle';
+  g.fillText(text, 256, 66);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({map:t, depthTest:false, transparent:true}));
+  s.scale.set(scale*4, scale, 1); s.renderOrder = 10; return s;
+}
+const wrapMat = new THREE.MeshPhysicalMaterial({color:0xffffff, roughness:.12, metalness:0, transparent:true, opacity:.16, depthWrite:false, side:THREE.DoubleSide, clearcoat:1});
+const wraps = []; // toggled by the "plastic wrap" switch
+function addWrap(w,h,d,x,y,z,parent){
+  const g = new THREE.BoxGeometry(w,h,d,6,6,6);
+  const p = g.attributes.position; const r = rnd(7+Math.round(w*100));
+  for(let i=0;i<p.count;i++){ p.setXYZ(i, p.getX(i)+(r()-.5)*.012, p.getY(i)+(r()-.5)*.012, p.getZ(i)+(r()-.5)*.012); }
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, wrapMat); m.position.set(x,y,z); m.visible = false; m.renderOrder = 5;
+  parent.add(m); wraps.push(m); return m;
+}
+
+/* ---------- lights ---------- */
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8478, 0.9));
+const sun = new THREE.DirectionalLight(0xfff4e6, 1.5);
+sun.position.set(3, 4.5, 3.2);
+sun.castShadow = true; sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera, {left:-5.5,right:5.5,top:5.5,bottom:-5.5,near:.5,far:18});
+sun.shadow.bias = -0.0004; sun.shadow.normalBias = .02;
+scene.add(sun);
+
+/* ---------- ROOM (estimated 3.8 m × 3.0 m, 2.6 m high) ---------- */
+const room = new THREE.Group(); scene.add(room);
+const EXT = .9;                                   // open-plan living area continues west (no west wall, per the floor plan)
+const W = 3.3, D = 2.3, H = 2.6, X0 = -W/2, X1 = W/2, ZB = -D/2;
+const wallM = mat(0xeeefe8, .95, 0, {side:THREE.FrontSide});
+const floorTex = veinTexture('#e2d9c8', '#b5a894', 512, 11, 14, .3); floorTex.repeat.set((W+EXT)/.6, D/.6);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(W+EXT, D), mat(0xffffff, .28, 0, {map:floorTex}));
+floor.rotation.x = -Math.PI/2; floor.position.set(-EXT/2,0,0); floor.receiveShadow = true; scene.add(floor); // floor stays when room hidden
+const back = new THREE.Mesh(new THREE.PlaneGeometry(W+EXT,H), wallM); back.position.set(-EXT/2,H/2,ZB); back.receiveShadow = true; room.add(back);
+const SX0 = -.25, SX1 = .55;                       // doorway in the SOUTH wall, east of the piano (x = -0.25 … 0.55)
+function southSeg(w,h,xc,yc){ const m = new THREE.Mesh(new THREE.PlaneGeometry(w,h), wallM); m.rotation.y = Math.PI; m.position.set(xc,yc,D/2); m.receiveShadow = true; room.add(m); }
+southSeg(SX0-X0+EXT, H, (X0-EXT+SX0)/2, H/2); southSeg(X1-SX1, H, (SX1+X1)/2, H/2); southSeg(SX1-SX0, H-2.1, (SX0+SX1)/2, 2.1+(H-2.1)/2);
+const CZ0 = .05, CZ1 = .95, DH = 2.1;               // corridor opening in the EAST wall, south end (z = 0.05 … 0.95)
+function eastSeg(w,h,zc,yc){ const m = new THREE.Mesh(new THREE.PlaneGeometry(w,h), wallM); m.rotation.y = -Math.PI/2; m.position.set(X1,yc,zc); m.receiveShadow = true; room.add(m); }
+eastSeg(CZ0-ZB, H, (ZB+CZ0)/2, H/2);             // north part
+eastSeg(D/2-CZ1, H, (CZ1+D/2)/2, H/2);           // south part
+eastSeg(CZ1-CZ0, H-DH, (CZ0+CZ1)/2, DH+(H-DH)/2); // lintel
+const skirtM = mat(0xdcd8cc,.6);
+box(W+EXT,.08,.015,skirtM,-EXT/2,.04,ZB+.008,room,false); box(.015,.08,CZ0-ZB,skirtM,X1-.008,.04,(ZB+CZ0)/2,room,false); box(.015,.08,D/2-CZ1,skirtM,X1-.008,.04,(CZ1+D/2)/2,room,false); box(SX0-X0+EXT,.08,.015,skirtM,(X0-EXT+SX0)/2,.04,D/2-.008,room,false); box(X1-SX1,.08,.015,skirtM,(SX1+X1)/2,.04,D/2-.008,room,false);
+
+// entrance door (back wall, left)
+const doorM = mat(0x6e3a22,.5);
+box(.9,2.05,.045,doorM,-1.0,1.025,ZB+.03,room);
+box(.96,.05,.06,mat(0x4b2514),-1.0,2.07,ZB+.03,room,false);
+box(.05,2.1,.06,mat(0x4b2514),-1.47,1.05,ZB+.03,room,false); box(.05,2.1,.06,mat(0x4b2514),-.53,1.05,ZB+.03,room,false);
+const brass = mat(0xb08d3c,.3,.8);
+cyl(.035,.05,brass,-.7,1.0,ZB+.07,room).rotation.x = Math.PI/2;
+box(.14,.04,.03,brass,-.7,1.25,ZB+.06,room,false); // door chain
+// light switches
+box(.1,.08,.012,mat(0xf5f5f0),-.25,1.2,ZB+.008,room,false);
+box(.14,.08,.012,mat(0xf5f5f0),X1-.01,1.2,-.12,room,false).rotation.y = Math.PI/2;
+// air-con (right wall)
+const ac = new THREE.Group(); ac.position.set(.9, 2.15, ZB+.11); ac.rotation.y = Math.PI/2; room.add(ac);
+box(.22,.3,.9,mat(0xf4f4f2,.5),0,0,0,ac); box(.1,.03,.78,mat(0xd7d7d4),-.06,-.1,0,ac,false);
+
+// pendant lamp (paper-style shade wrapped in a bag)
+const lamp = new THREE.Group(); lamp.position.set(.3,1.72,-.65); room.add(lamp);
+const shade = new THREE.Mesh(new THREE.SphereGeometry(.3,32,20), new THREE.MeshStandardMaterial({color:0xfff8ec, emissive:0xffecc8, emissiveIntensity:1.1, roughness:.9, transparent:true, opacity:.95}));
+shade.scale.set(1,.62,1); lamp.add(shade);
+const cord = cyl(.004,.95,mat(0x111111),0,.62,0,lamp,6);
+const canopy = cyl(.05,.03,mat(0x111111),0,1.1,0,lamp,16);
+const bulb = new THREE.PointLight(0xfff1dc, 5.5, 0, 1.6); bulb.position.set(0,-.02,0); bulb.castShadow = true; bulb.shadow.mapSize.set(1024,1024); bulb.shadow.bias=-0.002; lamp.add(bulb);
+const lampBag = new THREE.Mesh(new THREE.SphereGeometry(.34,20,14), wrapMat); lampBag.scale.set(1,.7,1); lampBag.visible=false; lamp.add(lampBag); wraps.push(lampBag);
+
+
+/* ---------- CORRIDOR (east wall, south end) → KITCHEN ---------- */
+const CL = 1.3, CX1 = X1+CL, CH = 2.4, KX1 = CX1+2.7, KZ0 = ZB, KZ1 = CZ1;
+const corrFloorTex = veinTexture('#e2d9c8', '#b5a894', 512, 11, 14, .3); corrFloorTex.repeat.set(CL/.6, (CZ1-CZ0)/.6);
+const cfloor = new THREE.Mesh(new THREE.PlaneGeometry(CL,CZ1-CZ0), mat(0xffffff,.28,0,{map:corrFloorTex})); cfloor.rotation.x = -Math.PI/2; cfloor.position.set(X1+CL/2,0,(CZ0+CZ1)/2); cfloor.receiveShadow = true; room.add(cfloor);
+const cwN = new THREE.Mesh(new THREE.PlaneGeometry(CL,CH), wallM); cwN.position.set(X1+CL/2,CH/2,CZ0); cwN.receiveShadow = true; room.add(cwN);
+const cwS = new THREE.Mesh(new THREE.PlaneGeometry(CL,CH), wallM); cwS.rotation.y = Math.PI; cwS.position.set(X1+CL/2,CH/2,CZ1); cwS.receiveShadow = true; room.add(cwS);
+const cceil = new THREE.Mesh(new THREE.PlaneGeometry(CL,CZ1-CZ0), mat(0xf6f6f2,.95)); cceil.rotation.x = Math.PI/2; cceil.position.set(X1+CL/2,CH,(CZ0+CZ1)/2); room.add(cceil);
+box(CL,.08,.015,skirtM,X1+CL/2,.04,CZ0+.008,room,false); box(CL,.08,.015,skirtM,X1+CL/2,.04,CZ1-.008,room,false);
+// door frame at the kitchen end
+const frameM = mat(0xf4f4f0,.5);
+box(.06,2.1,.06,frameM,CX1,1.05,CZ0+.03,room,false); box(.06,2.1,.06,frameM,CX1,1.05,CZ1-.03,room,false); box(.06,.06,CZ1-CZ0,frameM,CX1,2.1,(CZ0+CZ1)/2,room,false);
+// wall sconces (brass arm + white fabric shade)
+for(const sx of [X1+.65]){
+  const g = new THREE.Group(); g.position.set(sx,1.65,CZ0); room.add(g);
+  cyl(.045,.015,brass,0,0,.008,g,20).rotation.x = Math.PI/2;
+  box(.012,.012,.12,brass,0,0,.07,g,false);
+  const sh = cyl(.06,.24,new THREE.MeshStandardMaterial({color:0xfaf6ec,emissive:0xffe9c0,emissiveIntensity:.55,roughness:.9}),0,.06,.13,g,24); sh.castShadow=false;
+}
+const cl1 = new THREE.PointLight(0xffe6c4, 3.0, 5, 1.8); cl1.position.set(X1+.5,2.2,.5); room.add(cl1);
+const cl2 = new THREE.PointLight(0xffe6c4, 2.2, 5, 1.8); cl2.position.set(X1+1.0,2.2,.5); room.add(cl2);
+for(const lx of [X1+.65]) cyl(.045,.01,new THREE.MeshStandardMaterial({color:0xffffff,emissive:0xffffff,emissiveIntensity:1}),lx,CH-.005,.5,room,16);
+
+// kitchen (est. 2.2 × 2.3 m): end walls with the doorway cut-out, floor, cabinets
+const wallD = mat(0xeeefe8,.95,0,{side:THREE.DoubleSide});
+function kWall(w,h,x,y,z,ry,m=wallM){ const p = new THREE.Mesh(new THREE.PlaneGeometry(w,h), m); p.position.set(x,y,z); p.rotation.y = ry; p.receiveShadow = true; room.add(p); return p; }
+kWall(CZ0-KZ0, CH, CX1, CH/2, (KZ0+CZ0)/2, Math.PI/2, wallD);   // kitchen west wall, north of doorway
+kWall(KZ1-CZ1, CH, CX1, CH/2, (CZ1+KZ1)/2, Math.PI/2, wallD);   // … south of doorway
+kWall(CZ1-CZ0, CH-2.1, CX1, 2.1+(CH-2.1)/2, (CZ0+CZ1)/2, Math.PI/2, wallD); // … above doorway
+kWall(KX1-CX1, CH, (CX1+KX1)/2, CH/2, KZ0, 0);                  // north wall
+kWall(KX1-CX1, CH, (CX1+KX1)/2, CH/2, KZ1, Math.PI);            // south wall
+kWall(KZ1-KZ0, CH, KX1, CH/2, (KZ0+KZ1)/2, -Math.PI/2);         // east wall
+const kfloor = new THREE.Mesh(new THREE.PlaneGeometry(KX1-CX1,KZ1-KZ0), mat(0xb9b6b0,.35)); kfloor.rotation.x = -Math.PI/2; kfloor.position.set((CX1+KX1)/2,0,(KZ0+KZ1)/2); kfloor.receiveShadow = true; room.add(kfloor);
+const cab = mat(0x8e8a84,.55), cab2 = mat(0x6f6c68,.55), stone = mat(0xe9e5dd,.3);
+const kcx = (CX1+KX1)/2;
+box(KX1-CX1-.05,.78,.6,cab,kcx+.02,.39,KZ0+.3,room);            // base cabinets, north wall
+box(KX1-CX1-.05,.035,.62,stone,kcx+.02,.8,KZ0+.31,room);         // worktop
+box(KX1-CX1-.05,.6,.34,cab2,kcx+.02,1.75,KZ0+.17,room);         // wall cabinets
+box(KX1-CX1-.05,.015,.05,new THREE.MeshStandardMaterial({color:0xffffff,emissive:0xfff0d0,emissiveIntensity:1.5}),kcx+.02,1.44,KZ0+.4,room,false); // under-cabinet strip
+box(.6,.78,KZ1-KZ0-.7,cab,KX1-.3,.39,(KZ0+KZ1)/2+.35,room);     // base cabinets, east wall
+box(.62,.035,KZ1-KZ0-.7,stone,KX1-.31,.8,(KZ0+KZ1)/2+.35,room);
+box(.5,.01,.4,mat(0x2a2a2d,.3,.8),kcx+.3,.82,KZ0+.3,room,false);  // sink
+cyl(.012,.22,mat(0xc8c8cc,.2,.9),kcx+.3,.92,KZ0+.08,room,12);    // tap
+for(const [hx,hz] of [[-.55,-.1],[-.55,.1],[-.8,-.1],[-.8,.1]]) cyl(.05,.006,mat(0x111,.4),KX1+hx+.35,.82,(KZ0+KZ1)/2+.55+hz*0+hz,room,18);
+const kl = new THREE.PointLight(0xffe2b8, 3.5, 5, 1.8); kl.position.set(kcx,2.1,.5); room.add(kl);
+
+// south doorway: short unlit passage stub (what lies beyond is not modelled)
+{
+  const dark = mat(0xcfcfc8,.95), zA = D/2, zB = D/2+1.2;
+  const l = new THREE.Mesh(new THREE.PlaneGeometry(1.2,H), dark); l.rotation.y = Math.PI/2; l.position.set(SX0,H/2,(zA+zB)/2); room.add(l);
+  const r = new THREE.Mesh(new THREE.PlaneGeometry(1.2,H), dark); r.rotation.y = -Math.PI/2; r.position.set(SX1,H/2,(zA+zB)/2); room.add(r);
+  const e = new THREE.Mesh(new THREE.PlaneGeometry(SX1-SX0,H), dark); e.rotation.y = Math.PI; e.position.set((SX0+SX1)/2,H/2,zB); room.add(e);
+  const f = new THREE.Mesh(new THREE.PlaneGeometry(SX1-SX0,1.2), mat(0xd6cdbd,.3)); f.rotation.x = -Math.PI/2; f.position.set((SX0+SX1)/2,0,(zA+zB)/2); f.receiveShadow = true; room.add(f);
+  box(.06,2.1,.06,frameM,SX0,1.05,zA-.03,room,false); box(.06,2.1,.06,frameM,SX1,1.05,zA-.03,room,false); box(SX1-SX0+.06,.06,.06,frameM,(SX0+SX1)/2,2.1,zA-.03,room,false);
+}
+
+/* ---------- THE TABLE: 1.8 × 0.9 × 0.75 m ---------- */
+let TX = X1-0.9, TZ = ZB + .05 + .45;  // table centre; set by layout() below
+const TLEN = 1.8, TDEP = 0.9, TTOP = .75, TTHK = .04;
+const table = new THREE.Group(); table.position.set(TX,0,TZ); scene.add(table);
+const topTex = veinTexture('#bdbab5', '#6e6c69', 1024, 5, 42, .5); topTex.repeat.set(1,.5);
+const topMat = new THREE.MeshStandardMaterial({color:0xffffff, map:topTex, roughness:.45, metalness:.02});
+const tabletop = box(TLEN,TTHK,TDEP,topMat,0,TTOP-TTHK/2,0,table);
+tabletop.geometry.translate(0,0,0);
+// subtle bevel edge line
+box(TLEN+.004,.006,TDEP+.004,mat(0x9a9894,.6),0,TTOP-TTHK+.003,0,table,false);
+// black steel loop legs (rect-tube frames in the z–y plane at each end)
+const steel = mat(0x141416,.45,.6), t = .04;
+for(const sx of [-1,1]){
+  const x = sx*(TLEN/2-.12);
+  const frame = new THREE.Group(); frame.position.x = x; table.add(frame);
+  box(t,TTOP-TTHK,t,steel,0,(TTOP-TTHK)/2,-(TDEP/2-.1),frame);
+  box(t,TTOP-TTHK,t,steel,0,(TTOP-TTHK)/2, (TDEP/2-.1),frame);
+  box(t,t,TDEP-.2+t,steel,0,t/2,0,frame);                 // floor rail
+  box(t,t,TDEP-.2+t,steel,0,TTOP-TTHK-t/2,0,frame);       // top rail
+}
+box(.03,.03,.03,mat(0x333),0,0,0,table,false).visible=false;
+addWrap(TLEN+.06,TTHK+.03,TDEP+.06,0,TTOP-TTHK/2,0,table);
+
+/* ---------- THE PIANO: upright piano against the right wall (est. 1.5 m wide, 0.6 m deep, 1.15 m high) ---------- */
+const piano = new THREE.Group();
+const PW = 1.5, PDp = .6, PHt = 1.15;
+piano.position.set(-.55-PW/2, 0, D/2-PDp/2-.03);   // east end level with the main door's east edge (x = -0.55); west end runs 0.4 m into the open living area
+piano.rotation.y = Math.PI;   // back to the SOUTH wall, keys face north (the door / table wall)
+scene.add(piano);
+const lac = mat(0x24252b,.32,.2), lacD = mat(0x15161a,.35,.2), ivory = mat(0xf2efe4,.35), ebony = mat(0x0a0a0c,.3), brassP = mat(0xc9a24a,.25,.9);
+const kb = .72;                                  // keybed height
+box(PW,.09,PDp-.04,lacD,0,.14,-.02,piano);       // toe-kick / plinth
+for(const sx of [-1,1]) box(.09,.1,PDp-.04,lacD,sx*(PW/2-.045),.05,-.02,piano);
+box(PW,kb-.09-.03,PDp-.12,lac,0,(kb+.09-.03)/2-.0,-.06,piano);               // lower case
+box(PW+.04,.045,PDp-.04,lac,0,kb-.0225,-.02,piano);                             // keybed slab
+for(const sx of [-1,1]) box(.07,.2,.5,lac,sx*(PW/2-.035-.0),kb+.08,.0,piano);   // key cheeks / arms
+for(const sx of [-1,1]) box(.07,kb-.09,.5,lac,sx*(PW/2-.035),(kb+.09)/2-.045,.02,piano);
+box(PW-.14,.04,.04,lacD,0,kb+.12,.24,piano);                                     // key slip
+// 52 white + 36 black keys
+const nWk = 52, pit = (PW-.2)/nWk, kx = -(nWk-1)*pit/2, nm = 'ABCDEFG';
+const wg = new THREE.BoxGeometry(pit-.0018,.014,.15), bg = new THREE.BoxGeometry(pit*.58,.014,.095);
+for(let i=0;i<nWk;i++){
+  const k = new THREE.Mesh(wg,ivory); k.position.set(kx+i*pit, kb+.007, .165); k.castShadow = true; k.receiveShadow = true; piano.add(k);
+  if(i<nWk-1 && 'ACDFG'.includes(nm[i%7])){
+    const b = new THREE.Mesh(bg,ebony); b.position.set(kx+i*pit+pit/2, kb+.014+.005, .135); b.castShadow = true; piano.add(b);
+  }
+}
+box(PW-.14,.2,.015,lac,0,kb+.1,.09,piano,false);                                 // front of the action behind keys
+box(PW-.12,.07,.2,lac,0,kb+.215,.05,piano);                                      // fallboard (closed lid for the keys)
+box(PW,PHt-kb-.25,PDp-.16,lac,0,kb+.25+(PHt-kb-.25)/2-.04,-.1,piano);           // upper case
+box(PW+.04,.04,PDp-.08,lac,0,PHt-.02,-.06,piano);                                // top lid
+const desk = box(PW-.3,.28,.025,lacD,0,kb+.42,.0,piano); desk.rotation.x = -.18; // music desk
+box(PW-.3,.025,.07,lacD,0,kb+.29,.03,piano);                                     // music ledge
+box(.14,.016,.01,brassP,0,kb+.255,.155,piano,false);                              // maker's badge
+// pedals + lyre
+box(.12,.16,.04,lacD,0,.32,.2,piano);
+for(const px of [-.07,0,.07]) box(.035,.012,.09,brassP,px,.07,.22,piano);
+// casters
+for(const [cx,cz] of [[-1,-1],[1,-1],[-1,1],[1,1]]) cyl(.025,.04,mat(0x222,.4,.7),cx*(PW/2-.08),.02,cz*(PDp/2-.1),piano,12);
+addWrap(PW+.08,PHt+.06,PDp+.08,0,PHt/2,0,piano);
+
+/* ---------- DIMENSION LINES ---------- */
+const dims = new THREE.Group(); scene.add(dims);
+function dimLine(a,b,label,off,color=0xffd24a,parent=dims){
+  const m = new THREE.LineBasicMaterial({color, depthTest:false, transparent:true});
+  const dir = new THREE.Vector3().subVectors(b,a).normalize();
+  const perp = new THREE.Vector3(-dir.z,0,dir.x).multiplyScalar(.04);
+  const pts = [a,b, a.clone().sub(perp),a.clone().add(perp), b.clone().sub(perp),b.clone().add(perp)];
+  const l = new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), m); l.renderOrder = 9; parent.add(l);
+  const s = textSprite(label); s.position.copy(a).add(b).multiplyScalar(.5).add(off); parent.add(s);
+}
+const yD = TTOP+.002;
+dimLine(new THREE.Vector3(piano.position.x-PW/2,PHt+.03,piano.position.z), new THREE.Vector3(piano.position.x+PW/2,PHt+.03,piano.position.z), 'Piano ≈1.5 m wide', new THREE.Vector3(-.0,.08,0), 0x6fe3a1);
+
+dimLine(new THREE.Vector3(X0,.01,D/2+.12), new THREE.Vector3(X1,.01,D/2+.12), 'Dining zone ≈3.3 m (E–W)', new THREE.Vector3(0,.1,.1), 0x7fb4ff);
+dimLine(new THREE.Vector3(X0-.12,.01,ZB), new THREE.Vector3(X0-.12,.01,D/2), '≈2.3 m (N–S)', new THREE.Vector3(-.1,.1,0), 0x7fb4ff);
+
+/* ---------- LAYOUT PLANNER: table position + seating options ---------- */
+const seating = new THREE.Group(); scene.add(seating);
+const zones = new THREE.Group(); scene.add(zones);
+const tdims = new THREE.Group(); dims.add(tdims);
+const S = {table:'proposed', north:'chairs', people:false, zones:true, nudge:0};
+const woodM = mat(0xa8774a,.55), clothM = mat(0x5d6b7a,.95), skinM = mat(0xe0b79a,.7), shirtA = mat(0x3f6fb5,.8), shirtB = mat(0xc0603f,.8), pantsM = mat(0x2b2f3a,.8), shoeM = mat(0x111,.6);
+function chairMesh(){
+  const g = new THREE.Group();
+  box(.44,.04,.44,woodM,0,.45,0,g); box(.42,.34,.03,woodM,0,.72,-.21,g);
+  for(const sx of [-1,1]) for(const sz of [-1,1]) box(.035,.43,.035,woodM,sx*.2,.215,sz*.2,g);
+  box(.04,.3,.035,woodM,-.19,.58,-.21,g); box(.04,.3,.035,woodM,.19,.58,-.21,g);
+  return g;                                    // faces +z, back at z = -0.23
+}
+function benchMesh(){
+  const g = new THREE.Group();
+  box(1.4,.05,.4,woodM,0,.43,0,g); box(1.36,.05,.36,clothM,0,.48,0,g);
+  for(const sx of [-1,1]) box(.05,.41,.36,woodM,sx*.65,.205,0,g);
+  return g;                                    // faces +z, back at z = -0.20, front at +0.20
+}
+function personMesh(shirt){
+  const g = new THREE.Group();
+  for(const sx of [-1,1]){
+    box(.15,.13,.42,pantsM,sx*.09,.53,.2,g); box(.12,.44,.12,pantsM,sx*.09,.25,.42,g); box(.1,.06,.2,shoeM,sx*.09,.03,.48,g);
+    box(.08,.28,.1,shirt,sx*.22,.86,.0,g); box(.08,.1,.3,shirt,sx*.22,.7,.17,g);
+  }
+  box(.36,.52,.2,shirt,0,.82,-.06,g);
+  const h = new THREE.Mesh(new THREE.SphereGeometry(.11,16,12), skinM); h.position.set(0,1.2,-.04); h.castShadow = true; g.add(h);
+  return g;                                    // seated on a seat centred at the origin, facing +z
+}
+function clearGroup(g){ while(g.children.length){ const c = g.children.pop(); c.geometry?.dispose?.(); } }
+function zone(x,zEdge,dir,w,depth,ok){
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w,depth), new THREE.MeshBasicMaterial({color: ok?0x3fcf7a:0xe5534b, transparent:true, opacity:.38, depthWrite:false}));
+  m.rotation.x = -Math.PI/2; m.position.set(x,.008,zEdge+dir*depth/2); m.renderOrder = 2; zones.add(m);
+}
+const ro = document.getElementById('ro');
+function row(cls,text,sub){ return `<div class="${cls}">${text}${sub?`<small>${sub}</small>`:''}</div>`; }
+function layout(){
+  TX = X1 - TLEN/2;
+  TZ = (S.table==='proposed' ? CZ0 - TDEP/2 : ZB + .05 + TDEP/2) + S.nudge;
+  table.position.set(TX,0,TZ);
+  const zN = TZ - TDEP/2, zS = TZ + TDEP/2, gapN = +(zN - ZB).toFixed(3), gapS = +(D/2 - zS).toFixed(3);
+  clearGroup(seating); clearGroup(zones); clearGroup(tdims);
+  const off = S.people ? .28 : .075;               // seat-centre distance from the table edge
+  const xs = [TX-.4, TX+.4];
+  const addChair = (x,z,rot,i)=>{
+    const c = chairMesh(); c.position.set(x,0,z); c.rotation.y = rot; seating.add(c);
+    if(S.people){ const p = personMesh(i?shirtB:shirtA); p.position.set(x,0,z); p.rotation.y = rot; seating.add(p); }
+  };
+  xs.forEach((x,i)=>addChair(x,zS+off,Math.PI,i));                      // south: 2 chairs facing north
+  if(S.north==='chairs') xs.forEach((x,i)=>addChair(x,zN-off,0,i));     // north: 2 chairs facing south
+  if(S.north==='bench'){
+    const b = benchMesh(); b.position.set(TX,0,zN-.1); seating.add(b);  // front edge sits 10 cm under the table edge
+    if(S.people) xs.forEach((x,i)=>{ const p = personMesh(i?shirtB:shirtA); p.position.set(x,0,zN-.1); seating.add(p); });
+  }
+  // clearance zones (green = fits, red = collides with the wall)
+  const PULL = .78;                                                       // chair back when pulled out to get in/out
+  xs.forEach(x=>zone(x,zS,1,.5,PULL,gapS>=PULL));
+  if(S.north==='chairs') xs.forEach(x=>zone(x,zN,-1,.5,PULL,gapN>=PULL));
+  if(S.north==='bench') zone(TX,zN,-1,1.4,.30,gapN>=.30);
+  zones.visible = S.zones;
+  // dimension lines
+  const yd = TTOP+.002;
+  dimLine(new THREE.Vector3(TX-TLEN/2,yd,zS+.09), new THREE.Vector3(TX+TLEN/2,yd,zS+.09), 'Table 1.8 m', new THREE.Vector3(0,.09,.1), 0xffd24a, tdims);
+  dimLine(new THREE.Vector3(TX-TLEN/2-.09,yd,zN), new THREE.Vector3(TX-TLEN/2-.09,yd,zS), '0.9 m', new THREE.Vector3(-.2,.09,0), 0xffd24a, tdims);
+  const gx = X1-.14;
+  dimLine(new THREE.Vector3(gx,.012,ZB), new THREE.Vector3(gx,.012,zN), gapN.toFixed(2)+' m', new THREE.Vector3(-.2,.08,0), 0xff9f43, tdims);
+  dimLine(new THREE.Vector3(gx,.012,zS), new THREE.Vector3(gx,.012,D/2), gapS.toFixed(2)+' m', new THREE.Vector3(-.2,.08,0), 0xff9f43, tdims);
+  // readout
+  let h = row('', `Table → north wall <b>${gapN.toFixed(2)} m</b> · → south wall <b>${gapS.toFixed(2)} m</b>`, S.table==='proposed' && S.nudge===0 ? 'SE corner of table sits at the end of the east wall (corridor mouth).' : '');
+  const sw = +(gapS - PULL).toFixed(3);
+  h += row(sw>=.6?'ok':sw>=.4?'warn':'bad', `South chairs: ${sw.toFixed(2)} m left to walk behind a pulled-out chair`, sw>=.6?'Comfortable.':'Tight walkway.');
+  if(S.north==='chairs'){
+    const tuck = +(gapN - .305).toFixed(3), use = +(gapN - .51).toFixed(3), pull = +(gapN - PULL).toFixed(3);
+    h += row(pull>=0?'ok':use>=0?'warn':'bad', pull>=0?'North chairs: fit comfortably':use>=0?'North chairs: only fit while seated':tuck>=0?'North chairs: can tuck, but nobody can sit':'North chairs: don’t fit at all',
+      `Needs ≥0.31 m to tuck, ≥0.51 m to sit, ≥0.78 m to get in/out. Gap is ${gapN.toFixed(2)} m.`);
+  } else if(S.north==='bench'){
+    const c = +(gapN - .30).toFixed(3);
+    h += row(c>=0?'ok':'bad', c>=0?'Bench: fits against the north wall':'Bench: too deep for the gap', `Bench is 1.4 × 0.4 m, 10 cm under the table edge. Needs ≥0.30 m; gap is ${gapN.toFixed(2)} m. Sit from the ends, no pulling out.`);
+  } else h += row('warn','North side empty',`${gapN.toFixed(2)} m strip behind the table.`);
+  ro.innerHTML = h;
+}
+document.querySelectorAll('input[name=tbl]').forEach(r=>r.onchange=()=>{S.table=r.value; layout();});
+document.querySelectorAll('input[name=nth]').forEach(r=>r.onchange=()=>{S.north=r.value; layout();});
+document.getElementById('tPeople').onchange = e=>{S.people=e.target.checked; layout();};
+document.getElementById('tZones').onchange = e=>{S.zones=e.target.checked; layout();};
+document.getElementById('nudge').oninput = e=>{S.nudge=+e.target.value; document.getElementById('nv').textContent = S.nudge.toFixed(2)+' m'; layout();};
+layout();
+
+/* ---------- camera views ---------- */
+const views = {
+  overview:()=>({pos:[1.4,6.8,-5.6], tgt:[1.4,.3,0]}),
+  plan:    ()=>({pos:[-.3,6.6,-.02], tgt:[-.3,0,-.05]}),
+  west:    ()=>({pos:[-2.3,2.3,.1], tgt:[TX,.5,TZ]}),
+  doorway: ()=>({pos:[.15,1.5,1.12], tgt:[TX,.6,TZ-.1]}),
+  corridor:()=>({pos:[.4,1.5,.5], tgt:[4.5,1.1,.5]}),
+  piano:   ()=>({pos:[-.9,1.5,-.25], tgt:[-1.3,.65,.85]}),
+};
+let anim = null;
+function goto(name, instant){
+  const v = views[name]();
+  if(instant){ camera.position.set(...v.pos); controls.target.set(...v.tgt); return; }
+  anim = {t:0, t00:performance.now(), p0:camera.position.clone(), t0:controls.target.clone(), p1:new THREE.Vector3(...v.pos), t1:new THREE.Vector3(...v.tgt)};
+}
+goto('overview', true);
+document.querySelectorAll('#views button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('#views button').forEach(x=>x.classList.toggle('on',x===b)); goto(b.dataset.v);
+});
+document.getElementById('tDim').onchange = e=>dims.visible = e.target.checked;
+document.getElementById('tWrap').onchange = e=>wraps.forEach(w=>w.visible = e.target.checked);
+document.getElementById('tRoom').onchange = e=>{ room.visible = e.target.checked; floor.visible = e.target.checked; };
+
+/* ---------- loop ---------- */
+function resize(){
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w,h,false); camera.aspect = w/h; camera.updateProjectionMatrix();
+}
+addEventListener('resize', resize); resize();
+renderer.setAnimationLoop(()=>{
+  if(anim){
+    anim.t = Math.min(1, (performance.now()-anim.t00)/1100);
+    const k = anim.t<.5 ? 2*anim.t*anim.t : 1-Math.pow(-2*anim.t+2,2)/2;
+    camera.position.lerpVectors(anim.p0, anim.p1, k); controls.target.lerpVectors(anim.t0, anim.t1, k);
+    if(anim.t>=1) anim = null;
+  }
+  controls.update();
+  renderer.render(scene, camera);
+});
+window.__ready = true;
+</script>
+</body>
+</html>
